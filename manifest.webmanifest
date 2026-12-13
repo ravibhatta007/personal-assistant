@@ -1,0 +1,13 @@
+{
+  "name": "My Personal Assistant",
+  "short_name": "My Assistant",
+  "description": "A personal task manager that syncs with Google Drive.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f6fa",
+  "theme_color": "#101827",
+  "icons": [
+    {"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
+  ]
+}

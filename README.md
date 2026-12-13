@@ -1,38 +1,40 @@
-# My Assistant — GitHub Pages + Google Drive
+# My Personal Assistant
 
-A static, mobile-friendly personal task dashboard. It runs on GitHub Pages and stores synced data in the signed-in user's private Google Drive `appDataFolder`. No server, Supabase, or paid database is required.
+A responsive, installable personal task manager hosted on GitHub Pages. Tasks are saved locally immediately and can sync across devices using the app's private Google Drive `appDataFolder`.
 
-## Features
-- Create, edit, complete, delete, search, and filter tasks
-- Due dates, priority, notes, and dashboard counts
-- AI research prompt generator (copies a prompt for use in free ChatGPT; no AI API key)
-- Google OAuth sign-in and Drive app-data sync
-- JSON export/import backups
-- Local browser cache for offline resilience
+## Files
 
-## Publish with GitHub Pages
-1. Create a new public GitHub repository, e.g. `my-personal-assistant`.
-2. Upload `index.html` and this `README.md` to the repository root.
-3. In GitHub, open **Settings → Pages**. Under Build and deployment, choose **Deploy from a branch**, branch `main`, folder `/ (root)`, then Save.
-4. Wait for GitHub to publish the site. Its URL will look like `https://YOUR-USERNAME.github.io/my-personal-assistant/`.
+- `index.html` — application UI and task logic
+- `manifest.webmanifest` — installable web app metadata
+- `sw.js` — offline shell cache
+- `icon.svg` — app icon
 
-## Configure Google Drive
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project.
-2. In **APIs & Services → Library**, enable **Google Drive API**.
-3. Configure the OAuth consent screen / Google Auth Platform. For a personal app, use External and add your own Google account as a test user if the app remains in Testing.
-4. Create an OAuth client ID of type **Web application**.
-5. Add your exact GitHub Pages origin as an **Authorized JavaScript origin**, e.g. `https://YOUR-USERNAME.github.io` (no repository path).
-6. Copy the client ID (not a client secret).
-7. Open your deployed site, click the gear, paste the client ID, and save. Then click **Connect Google Drive** and authorize.
+## Publish on GitHub Pages
 
-The app requests only `https://www.googleapis.com/auth/drive.appdata`, which allows access to its own hidden app-data area rather than your general Drive files. Do not share your OAuth client secret; this browser app does not need one.
+1. Upload all four files to the root of your repository (alongside this README).
+2. In **Settings → Pages**, choose **Deploy from a branch**, branch `main`, folder `/(root)`.
+3. Wait for deployment. The site should be available at `https://ravibhatta007.github.io/personal-assistant/`.
 
-## Important limitations
-- Google Drive is file storage, not a real-time database. This starter app syncs after edits and when you press **Sync now**. It is designed for one person and does not implement simultaneous multi-device conflict merging. If you edit on two devices while offline, the last saved copy may win. Export backups periodically.
-- Browser reminders/notifications are not yet implemented as reliable background reminders. A static website cannot guarantee reminders while closed. Add Google Calendar integration or a scheduled backend only if you later want dependable push/email reminders.
-- AI helper creates a prompt for ChatGPT; it does not call an AI API or run research automatically.
-- Third-party free tiers and Google policies can change. GitHub Pages and Drive API currently provide a no-subscription architecture, but no vendor's future pricing can be guaranteed.
-- Google OAuth apps left in Testing can have test-user and token-expiry limitations. For personal use, add your account as a test user; review Google's current publishing and verification requirements if you distribute the app.
+## Google Drive sync setup
 
-## Security
-This app is static client-side code. The OAuth client ID is public by design; never put a client secret, API key with unrestricted access, or password in the repository. Drive tokens are held in page memory and not saved to localStorage. Task data is cached in this browser's localStorage and in your private Drive app-data area.
+1. In Google Cloud Console, select your project and enable **Google Drive API**.
+2. Configure the OAuth consent screen as **External** and **Testing**; add your own Google account as a test user.
+3. Create an OAuth client ID of type **Web application**.
+4. Add this exact **Authorized JavaScript origin**: `https://ravibhatta007.github.io` (no repository path and no trailing slash).
+5. In the app, open **Settings**, paste the OAuth **Client ID** (not a client secret), and save it.
+6. Click **Connect Google Drive** on every device and sign in with the same Google account.
+
+The app requests only `https://www.googleapis.com/auth/drive.appdata`. It creates one hidden app-data JSON file, not a normal visible Drive document. The OAuth client ID is public browser configuration; do not put a client secret in this static website.
+
+## Sync behavior and limitations
+
+- Local changes save immediately in that browser.
+- When connected, the app merges task records by ID and most recent update timestamp, including deletion tombstones, and writes the merged list to Drive.
+- While the app is open, it checks for changes about every 25 seconds and when the tab becomes active or the device reconnects to the internet.
+- Each browser/device must authorize Google Drive separately. A static website cannot keep a long-lived Google refresh token safely in browser storage; after a browser session or access-token expiry, reconnect if prompted.
+- Background reminders are not guaranteed when the browser/app is closed. Notifications work while the app is open and permission is granted.
+- Use **Export backup (JSON)** periodically. The app's private Drive folder is specific to this OAuth app; retain backups if you change OAuth projects or client IDs.
+
+## Privacy
+
+Task content stays in local browser storage and the app's private Google Drive app-data folder. The app does not send task content to a third-party backend. The AI helper only creates a prompt for you to copy into ChatGPT; it does not call an AI API automatically.
