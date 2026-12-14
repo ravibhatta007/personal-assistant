@@ -251,7 +251,8 @@ function showApp() {
     </nav>
   </div>
   <dialog id="taskDlg"></dialog>
-  <dialog id="setDlg"></dialog>`;
+  <dialog id="setDlg"></dialog>
+  <dialog id="chatDlg"></dialog>`;
   $$(".tab").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $("#fab").onclick = () => openTask(null);
   renderTopbar();
@@ -333,6 +334,7 @@ function renderTasks() {
     : `<div class="empty"><b>${S.tasks.length ? "Nothing here" : "A clean slate"}</b>${S.tasks.length ? "No tasks match this filter." : "Tap ＋ to add the first task, or ask the Assistant to plan something."}</div>`;
   $$(".check", $("#list")).forEach((b) => (b.onclick = () => toggleDone(b.dataset.id)));
   $$(".t-body", $("#list")).forEach((b) => (b.onclick = () => openTask(b.dataset.id)));
+  $$(".askbtn", $("#list")).forEach((b) => (b.onclick = () => openTaskChat(b.dataset.ask)));
 }
 
 function taskCard(x) {
@@ -350,7 +352,8 @@ function taskCard(x) {
         ${x.project ? `<span class="tag proj">${esc(x.project)}</span>` : ""}
         ${who ? `<span class="tag">→ ${esc(who)}</span>` : ""}
         ${by ? `<span class="tag">added by ${esc(by)}</span>` : ""}
-      </div></div></div>`;
+      </div></div>
+    <button class="askbtn" data-ask="${x.id}" aria-label="Ask AI about this task">✦</button></div>`;
 }
 
 async function toggleDone(id) {
@@ -385,6 +388,7 @@ function openTask(id, prefill) {
     <div class="seg" id="seg">${[1, 2, 3].map((n) => `<button type="button" data-p="${n}" aria-pressed="${n === pri}">${PRI[n]}</button>`).join("")}</div>
     <label for="f-who">Assigned to</label>
     <select id="f-who"><option value="">Anyone</option>${S.members.map((m) => `<option value="${m.user_id}" ${v.assigned_to === m.user_id ? "selected" : ""}>${esc(m.display_name)}</option>`).join("")}</select>
+    ${t ? `<button type="button" class="btn" id="askai" style="width:100%;margin-top:16px">✦ Ask AI about this task</button>` : ""}
     <div class="err" id="tErr"></div>
     <div class="actions">
       ${t ? `<button type="button" class="btn danger" id="del">Delete</button>` : ""}
@@ -397,10 +401,12 @@ function openTask(id, prefill) {
   }));
   $("#cancel", dlg).onclick = () => dlg.close();
   if (t) {
+    $("#askai", dlg).onclick = () => { dlg.close(); openTaskChat(t.id); };
     $("#del", dlg).onclick = async () => {
       if (!confirm("Delete this task?")) return;
       const { error } = await sb.from("tasks").delete().eq("id", t.id);
       if (error) return ($("#tErr", dlg).textContent = error.message);
+      try { localStorage.removeItem("tchat:" + t.id); } catch { /* ignore */ }
       dlg.close();
       await loadTasks(); renderTasks();
     };
@@ -453,14 +459,10 @@ function renderChatView() {
   renderMsgs();
 }
 
-function renderMsgs() {
-  const box = $("#msgs");
-  if (!box) return;
-  if (!S.chat.length) {
-    box.innerHTML = `<div class="empty"><b>Your project manager</b>It can see your shared task list. Ask it to prioritise, plan, spot deadline clashes, or research a product.</div>`;
-    return;
-  }
-  box.innerHTML = S.chat.map((m, i) => {
+const PRICE_RE = /\b(price|buy|find|product|cost|cheap|best|link|order|amazon)\b/i;
+
+function bubblesHTML(msgs, thinking) {
+  return msgs.map((m, i) => {
     if (m.role === "user") return `<div class="bubble user">${esc(m.text)}</div>`;
     const src = (m.sources || []).length
       ? `<div class="sources">Sources${m.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join("")}</div>` : "";
@@ -469,29 +471,50 @@ function renderMsgs() {
     const props = (m.tasks || []).length
       ? `<div>${m.tasks.map((t, j) => `<div class="proposal"><span>${esc(t.title)}<small>${[t.due_date, t.project, PRI[t.priority]].filter(Boolean).map(esc).join(" · ")}</small></span><button data-m="${i}" data-t="${j}" ${t.added ? "disabled" : ""}>${t.added ? "Added ✓" : "Add"}</button></div>`).join("")}${m.tasks.filter((t) => !t.added).length > 1 ? `<div class="proposal"><span>Add all ${m.tasks.length} tasks</span><button data-m="${i}" data-all="1">Add all</button></div>` : ""}</div>` : "";
     return `<div class="bubble ai ${m.error ? "typing" : ""}">${m.error ? esc(m.text) : md(m.text)}${props}${src}${note}</div>`;
-  }).join("") + (S.thinking ? `<div class="bubble ai typing">Thinking…</div>` : "");
-  $$("button[data-m]", box).forEach((b) => (b.onclick = () => addProposals(Number(b.dataset.m), b.dataset.all ? null : Number(b.dataset.t))));
+  }).join("") + (thinking ? `<div class="bubble ai typing">Thinking…</div>` : "");
+}
+
+function renderMsgs() {
+  const box = $("#msgs");
+  if (!box) return;
+  if (!S.chat.length) {
+    box.innerHTML = `<div class="empty"><b>Your project manager</b>It can see your shared task list. Ask it to prioritise, plan, spot deadline clashes, or research a product. For help with one task, tap the ✦ on that task.</div>`;
+    return;
+  }
+  box.innerHTML = bubblesHTML(S.chat, S.thinking);
+  $$("button[data-m]", box).forEach((b) => (b.onclick = () =>
+    addProposals(S.chat, "chat", Number(b.dataset.m), b.dataset.all ? null : Number(b.dataset.t), null, renderMsgs)));
   box.scrollTop = box.scrollHeight;
 }
 
+// one call to the AI function; `prior` = earlier messages of THIS conversation only
+async function callAI(message, prior) {
+  const history = prior.filter((m) => !m.error).map((m) => ({ role: m.role === "user" ? "user" : "model", text: m.text }));
+  const { data: { session } } = await sb.auth.getSession();
+  const res = await fetch(`${cfg.SUPABASE_URL}/functions/v1/ai`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, apikey: cfg.SUPABASE_ANON_KEY },
+    body: JSON.stringify({ message, history, today: todayStr(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+const aiMsg = (data, asked) => ({
+  role: "model", text: data.reply || "(no reply)", tasks: data.tasks || [], sources: data.sources || [],
+  grounded: data.grounded, checkPrices: PRICE_RE.test(asked),
+});
+
 async function ask(text) {
   if (S.thinking) return;
-  const history = S.chat.filter((m) => !m.error).map((m) => ({ role: m.role === "user" ? "user" : "model", text: m.text }));
+  const prior = S.chat.slice();
   S.chat.push({ role: "user", text });
   S.thinking = true;
   renderMsgs();
   $("#send") && ($("#send").disabled = true);
   try {
-    const { data: { session } } = await sb.auth.getSession();
-    const res = await fetch(`${cfg.SUPABASE_URL}/functions/v1/ai`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, apikey: cfg.SUPABASE_ANON_KEY },
-      body: JSON.stringify({ message: text, history, today: todayStr(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
-    const wantsPrices = /\b(price|buy|find|product|cost|cheap|best|link|order|amazon)\b/i.test(text);
-    S.chat.push({ role: "model", text: data.reply || "(no reply)", tasks: data.tasks || [], sources: data.sources || [], grounded: data.grounded, checkPrices: wantsPrices });
+    S.chat.push(aiMsg(await callAI(text, prior), text));
   } catch (e) {
     S.chat.push({ role: "model", text: e.message || "Something went wrong.", error: true });
   }
@@ -502,17 +525,108 @@ async function ask(text) {
   $("#send") && ($("#send").disabled = false);
 }
 
-async function addProposals(mi, ti) {
-  const m = S.chat[mi];
+async function addProposals(msgs, key, mi, ti, defaults, rerender) {
+  const m = msgs[mi];
   const picks = ti === null ? m.tasks.filter((t) => !t.added) : [m.tasks[ti]];
-  const rows = picks.map((t) => ({ title: t.title, notes: t.notes || null, due_date: t.due_date || null, priority: t.priority || 2, project: t.project || null }));
+  const rows = picks.map((t) => ({
+    title: t.title, notes: t.notes || null, due_date: t.due_date || null,
+    priority: t.priority || 2, project: t.project || defaults?.project || null,
+  }));
   const { error } = await sb.from("tasks").insert(rows);
   if (error) return toast(error.message);
   picks.forEach((t) => (t.added = true));
-  store.set("chat", S.chat);
-  renderMsgs();
+  store.set(key, msgs);
+  rerender();
   await loadTasks();
+  renderTasks();
   toast(`${rows.length} task${rows.length > 1 ? "s" : ""} added`);
+}
+
+/* ---------- per-task chat ---------- */
+const TQUICK = ["Break this into steps", "What's my next action?", "Research this for me", "Find products for this"];
+let TC = null; // the open task chat: { id, msgs, thinking }
+
+function taskContext(t) {
+  const who = t.assigned_to ? nameOf(t.assigned_to) : "anyone";
+  return `[The user is asking about ONE specific task. Focus on it unless they ask otherwise.
+Task: ${t.title}
+Notes: ${(t.notes || "none").slice(0, 400)}
+Due: ${t.due_date || "no due date"} | Priority: ${PRI[t.priority]} | Project: ${t.project || "none"} | Assigned to: ${who} | Status: ${t.status === "done" ? "done" : "open"}]
+
+`;
+}
+
+function renderTMsgs() {
+  const box = $("#tmsgs");
+  if (!box || !TC) return;
+  const chat = TC;
+  const t = S.tasks.find((x) => x.id === chat.id);
+  if (!chat.msgs.length) {
+    box.innerHTML = `<div class="empty"><b>Ask about this task</b>It knows the notes, due date and priority. This chat is saved on this phone, one per task.</div>`;
+    return;
+  }
+  box.innerHTML = bubblesHTML(chat.msgs, chat.thinking);
+  $$("button[data-m]", box).forEach((b) => (b.onclick = () =>
+    addProposals(chat.msgs, "tchat:" + chat.id, Number(b.dataset.m), b.dataset.all ? null : Number(b.dataset.t), { project: t?.project }, renderTMsgs)));
+  box.scrollTop = box.scrollHeight;
+}
+
+async function askTask(text) {
+  const chat = TC;
+  if (!chat || chat.thinking) return;
+  const t = S.tasks.find((x) => x.id === chat.id);
+  if (!t) return;
+  const prior = chat.msgs.slice();
+  chat.msgs.push({ role: "user", text });
+  chat.thinking = true;
+  if (TC === chat) renderTMsgs();
+  $("#tsend") && ($("#tsend").disabled = true);
+  try {
+    chat.msgs.push(aiMsg(await callAI(taskContext(t) + text, prior), text));
+  } catch (e) {
+    chat.msgs.push({ role: "model", text: e.message || "Something went wrong.", error: true });
+  }
+  chat.thinking = false;
+  chat.msgs = chat.msgs.slice(-30);
+  store.set("tchat:" + chat.id, chat.msgs);
+  if (TC === chat) { renderTMsgs(); $("#tsend") && ($("#tsend").disabled = false); }
+}
+
+function openTaskChat(id) {
+  const t = S.tasks.find((x) => x.id === id);
+  if (!t) return;
+  TC = { id, msgs: store.get("tchat:" + id, []), thinking: false };
+  const dlg = $("#chatDlg");
+  const due = dueLabel(t.due_date, t.status === "done");
+  dlg.className = "chatdlg";
+  dlg.innerHTML = `
+    <div class="tc-head"><h2>✦ ${esc(t.title)}</h2><button class="iconbtn" id="tcx" aria-label="Close">✕</button></div>
+    <div class="tc-sub">${[due && due.text, t.project, PRI[t.priority] + " priority"].filter(Boolean).map(esc).join(" · ")}</div>
+    <div class="msgs tc-msgs" id="tmsgs"></div>
+    <div class="quick">${TQUICK.map((q) => `<button class="chip" type="button">${esc(q)}</button>`).join("")}</div>
+    <form class="composer" id="tcf">
+      <textarea id="tin" rows="1" placeholder="Ask about this task…" maxlength="1500"></textarea>
+      <button class="btn primary" type="submit" id="tsend">Send</button>
+    </form>
+    <button class="linkbtn" id="tclear" type="button">Clear this chat</button>`;
+  $("#tcx", dlg).onclick = () => dlg.close();
+  dlg.onclose = () => { TC = null; };
+  const tin = $("#tin", dlg);
+  tin.oninput = () => { tin.style.height = "auto"; tin.style.height = Math.min(tin.scrollHeight, 110) + "px"; };
+  $$(".quick .chip", dlg).forEach((c, i) => (c.onclick = () => askTask(TQUICK[i])));
+  $("#tcf", dlg).onsubmit = (e) => {
+    e.preventDefault();
+    const v = tin.value.trim();
+    if (v) { tin.value = ""; tin.style.height = "auto"; askTask(v); }
+  };
+  $("#tclear", dlg).onclick = () => {
+    if (!TC || !confirm("Clear this task's chat?")) return;
+    TC.msgs = [];
+    store.set("tchat:" + id, []);
+    renderTMsgs();
+  };
+  renderTMsgs();
+  dlg.showModal();
 }
 
 /* ============================================================

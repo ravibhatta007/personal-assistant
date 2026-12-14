@@ -180,3 +180,12 @@ textarea { min-height: 76px; resize: vertical; }
   opacity: 0; pointer-events: none; transition: .2s; z-index: 50; max-width: 88vw; text-align: center;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- per-task chat ---------- */
+.askbtn { flex: none; align-self: center; width: 36px; height: 36px; border-radius: 11px; border: 1px solid var(--line); background: var(--panel2); color: var(--accent); font-size: 16px; padding: 0; }
+dialog.chatdlg[open] { display: flex; flex-direction: column; height: 88dvh; padding: 16px; }
+.tc-head { display: flex; align-items: center; gap: 10px; }
+.tc-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-sub { color: var(--muted); font-size: 13px; margin: 4px 0 6px; }
+.tc-msgs { flex: 1; min-height: 0; }
+dialog.chatdlg .linkbtn { align-self: center; font-size: 13px; color: var(--muted); padding: 4px 0 0; }
